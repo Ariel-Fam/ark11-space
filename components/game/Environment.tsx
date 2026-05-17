@@ -20,6 +20,7 @@ import type {
 
 const ENEMY_AGGRO_RANGE = 210;
 const ENEMY_LASER_SPEED = 145;
+const ENEMY_DROID_VISUAL_SCALE_MULTIPLIER = 1.3;
 
 type OpacityMaterial =
   | THREE.MeshBasicMaterial
@@ -285,6 +286,20 @@ interface EnemyDroidInstanceData {
 
 function createEnemyDroidInstance(scene: THREE.Object3D): EnemyDroidInstanceData {
   const object = scene.clone();
+
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) {
+      return;
+    }
+
+    if (Array.isArray(child.material)) {
+      child.material = child.material.map((material) => material.clone());
+      return;
+    }
+
+    child.material = child.material.clone();
+  });
+
   const materials = collectOpacityMaterials(object);
   setMaterialsOpacity(materials, 1);
 
@@ -1453,7 +1468,9 @@ function EnvironmentInner({
             ref={(element) => {
               enemyDroidRefs.current[index] = element;
             }}
-            scale={(whiteOrbBaseSize / enemyUfoBaseSize) as number}
+            scale={
+              ((whiteOrbBaseSize / enemyUfoBaseSize) * ENEMY_DROID_VISUAL_SCALE_MULTIPLIER) as number
+            }
           >
             <primitive object={enemyDroidInstances[index].object} rotation={[0, Math.PI / 2, 0]} />
           </group>
