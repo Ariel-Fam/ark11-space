@@ -1,9 +1,13 @@
-import { memo, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import type { MutableRefObject } from "react";
 
 import { useGLTF } from "@react-three/drei";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { createAmethystGeometry } from "./amethyst";
+import { segmentHitsSphere } from "./collision";
+import { useSpaceModels } from "./useSpaceModels";
+import { SHIP_SIZE_MULTIPLIER } from "./scale";
 import { ELEVATION_LEVELS } from "./types";
 
 import type {
@@ -329,12 +333,17 @@ function EnvironmentInner({
   onShotByDroid,
   reducedEffects,
 }: EnvironmentProps) {
+  const spaceModels = useSpaceModels(asteroidsRef.current, obstaclesRef.current, fuelOrbsRef.current);
+  const simulationTime = useRef(0);
+  const obstacleAltitudes = useMemo(() => obstaclesRef.current.map(o => o.position[1]), [obstaclesRef]);
   const checkpoints = useMemo(() => generateCheckpoints(38, 500), []);
   const planets = useMemo(() => generatePlanets(), []);
   const decorativeWhiteOrbs = useMemo(() => generateWhiteOrbs(), []);
-  const { scene: amethystScene } = useGLTF("/models/AmethystCluster.glb");
-  const { scene: enemyUfoScene } = useGLTF("/models/ufo.glb");
-  const { scene: whiteOrbScene } = useGLTF("/models/whiteOrb.glb");
+  const amethystGeometry = useMemo(() => createAmethystGeometry(), []);
+  const previousShipPosition = useRef<THREE.Vector3 | null>(null);
+  useEffect(() => () => amethystGeometry.dispose(), [amethystGeometry]);
+  const { scene: enemyUfoScene } = useGLTF("/models/web/ufo.glb");
+  const { scene: whiteOrbScene } = useGLTF("/models/web/whiteOrb.glb");
   const collectedRef = useRef<Set<number>>(new Set());
   const invulnerabilityRef = useRef(0);
   const spawnTimerRef = useRef(0);
@@ -387,34 +396,32 @@ function EnvironmentInner({
     () => decorativeWhiteOrbs.map(() => whiteOrbScene.clone()),
     [decorativeWhiteOrbs, whiteOrbScene],
   );
-  const amethystInstances = useMemo(
-    () => amethystClustersRef.current.map(() => amethystScene.clone()),
-    [amethystClustersRef, amethystScene],
-  );
+  const celestialColliders = useMemo(() => {
+    const spheres = planets.map(planet => ({
+      center: planet.position,
+      radius: planet.radius,
+    }));
+    // The orb asset has an offset mesh origin; transform its actual bounds,
+    // including the decorative group's rotation and scale, into world space.
+    const bounds = new THREE.Box3().setFromObject(whiteOrbScene);
+    const localCenter = bounds.getCenter(new THREE.Vector3());
+    const radius = Math.max(...bounds.getSize(new THREE.Vector3()).toArray()) / 2;
+    decorativeWhiteOrbs.forEach(orb => {
+      const center = localCenter.clone().multiplyScalar(orb.scale)
+        .applyEuler(new THREE.Euler(...orb.rotation))
+        .add(new THREE.Vector3(...orb.position));
+      spheres.push({ center: center.toArray() as [number, number, number], radius: radius * orb.scale });
+    });
+    return spheres;
+  }, [planets, decorativeWhiteOrbs, whiteOrbScene]);
   const enemyDroidInstances = useMemo(
     () => enemyDroidsRef.current.map(() => createEnemyDroidInstance(enemyUfoScene)),
     [enemyDroidsRef, enemyUfoScene],
   );
 
-  const starPositions = useMemo(() => {
-    const positions = new Float32Array(reducedEffects ? 1800 : 3600);
-
-    for (let index = 0; index < positions.length; index += 1) {
-      positions[index] = (Math.random() - 0.5) * 1800;
-    }
-
-    return positions;
-  }, [reducedEffects]);
-
-  const particlePositions = useMemo(() => {
-    const positions = new Float32Array(reducedEffects ? 480 : 900);
-
-    for (let index = 0; index < positions.length; index += 1) {
-      positions[index] = (Math.random() - 0.5) * 700;
-    }
-
-    return positions;
-  }, [reducedEffects]);
+  useEffect(() => () => {
+    enemyDroidInstances.forEach(instance => instance.materials.forEach(material => material.dispose()));
+  }, [enemyDroidInstances]);
 
   useFrame((state, delta) => {
     if (!shipRef.current || gameData.current.state !== "playing") {
@@ -424,8 +431,14 @@ function EnvironmentInner({
     void onCollision;
 
     const shipPos = shipRef.current.position;
+    const previousPosition = previousShipPosition.current ?? shipPos.clone();
+    const celestialHit = celestialColliders.some(body =>
+      segmentHitsSphere(previousPosition, shipPos, body.center, body.radius + 2.6 * SHIP_SIZE_MULTIPLIER));
+    if (!previousShipPosition.current) previousShipPosition.current = previousPosition;
+    previousPosition.copy(shipPos);
     const d = Math.min(delta, 0.05);
-    const elapsed = state.clock.elapsedTime;
+    simulationTime.current += d;
+    const elapsed = simulationTime.current;
     const hasAmethystShield = gameData.current.amethystShieldTime > 0.05;
     const {
       droidOrigin,
@@ -634,7 +647,7 @@ function EnvironmentInner({
           orb.position[2],
         );
         orbMesh.rotation.y += d * 1.5;
-        orbMesh.rotation.x += d * 0.85;
+        orbMesh.rotation.z = Math.sin(elapsed + index) * 0.12;
         orbMesh.scale.setScalar(Math.max(0.12, 1 - disappear * 0.55));
 
         const material = orbMesh.material as THREE.MeshStandardMaterial;
@@ -698,6 +711,7 @@ function EnvironmentInner({
     });
 
     obstaclesRef.current.forEach((obstacle, index) => {
+      if (!obstacle.destroyed && index % 3 === 0) obstacle.position[1] = obstacleAltitudes[index] + Math.sin(elapsed * .45 + index) * 5;
       const obstacleMesh = obstacleRefs.current[index];
       const shardMeshes = obstacleShardRefs.current[index] ?? [];
 
@@ -705,10 +719,10 @@ function EnvironmentInner({
         if (obstacleMesh) {
           obstacleMesh.visible = true;
           obstacleMesh.position.set(...obstacle.position);
-          obstacleMesh.rotation.x += d * 0.08;
-          obstacleMesh.rotation.y += d * 0.18;
-          obstacleMesh.rotation.z += d * 0.06;
-          obstacleMesh.scale.set(1, 1, 1);
+
+
+
+          obstacleMesh.scale.setScalar(spaceModels.obstacles[index].scale);
 
           const material = obstacleMesh.material as THREE.MeshStandardMaterial;
           material.opacity = 1;
@@ -729,7 +743,7 @@ function EnvironmentInner({
         if (obstacleMesh) {
           obstacleMesh.visible = obstacle.destructionProgress < 1;
           obstacleMesh.position.set(...obstacle.position);
-          obstacleMesh.scale.setScalar(1 - obstacle.destructionProgress * 0.35);
+          obstacleMesh.scale.setScalar(spaceModels.obstacles[index].scale * (1 - obstacle.destructionProgress * 0.35));
           obstacleMesh.rotation.x += d * 2.2;
           obstacleMesh.rotation.y += d * 2.6;
 
@@ -786,7 +800,7 @@ function EnvironmentInner({
         if (hazardMesh) {
           hazardMesh.visible = hazard.destructionProgress < 1;
           hazardMesh.position.set(...hazard.position);
-          hazardMesh.scale.setScalar(1 - hazard.destructionProgress * 0.4);
+          hazardMesh.scale.setScalar(hazard.scale * (1 - hazard.destructionProgress * 0.4));
           hazardMesh.rotation.x += d * 2.8;
           hazardMesh.rotation.y += d * 3.2;
 
@@ -830,7 +844,7 @@ function EnvironmentInner({
         hazardMesh.position.set(...hazard.position);
         hazardMesh.rotation.x += d * 0.65;
         hazardMesh.rotation.y += d * 0.85;
-        hazardMesh.scale.set(1, 1, 1);
+        hazardMesh.scale.setScalar(hazard.scale);
 
         const material = hazardMesh.material as THREE.MeshStandardMaterial;
         material.opacity = 1;
@@ -1004,7 +1018,7 @@ function EnvironmentInner({
         deactivateEnemyLaser(laser);
       }
 
-      if (laser.active && laserNextPosition.distanceToSquared(shipPos) < 3.2 ** 2) {
+      if (laser.active && laserNextPosition.distanceToSquared(shipPos) < (3.2 * SHIP_SIZE_MULTIPLIER) ** 2) {
         deactivateEnemyLaser(laser);
         if (!hasAmethystShield) {
           shotByDroid = true;
@@ -1030,13 +1044,19 @@ function EnvironmentInner({
       return;
     }
 
+    // Planets and giant orbs are solid terrain, even with a temporary shield.
+    if (celestialHit) {
+      onFatalCollision();
+      return;
+    }
+
     if (invulnerabilityRef.current <= 0 && !hasAmethystShield) {
       for (const asteroid of asteroidsRef.current) {
         if (asteroid.destroyed) {
           continue;
         }
 
-        if (distanceSquaredToPosition(shipPos, asteroid.position) < (asteroid.scale + 2.6) ** 2) {
+        if (distanceSquaredToPosition(shipPos, asteroid.position) < (asteroid.scale + 2.6 * SHIP_SIZE_MULTIPLIER) ** 2) {
           invulnerabilityRef.current = 1.2;
           onFatalCollision();
           return;
@@ -1052,9 +1072,9 @@ function EnvironmentInner({
         const [x, y, z] = obstacle.position;
 
         const insideObstacle =
-          Math.abs(shipPos.x - x) < width / 2 + 2.2 &&
-          Math.abs(shipPos.y - y) < height / 2 + 1.8 &&
-          Math.abs(shipPos.z - z) < depth / 2 + 2.2;
+          Math.abs(shipPos.x - x) < width / 2 + 2.2 * SHIP_SIZE_MULTIPLIER &&
+          Math.abs(shipPos.y - y) < height / 2 + 1.8 * SHIP_SIZE_MULTIPLIER &&
+          Math.abs(shipPos.z - z) < depth / 2 + 2.2 * SHIP_SIZE_MULTIPLIER;
 
         if (insideObstacle) {
           invulnerabilityRef.current = 1.5;
@@ -1068,7 +1088,7 @@ function EnvironmentInner({
           continue;
         }
 
-        if (distanceSquaredToPosition(shipPos, hazard.position) < (hazard.scale + 2.4) ** 2) {
+        if (distanceSquaredToPosition(shipPos, hazard.position) < (hazard.scale + 2.4 * SHIP_SIZE_MULTIPLIER) ** 2) {
           invulnerabilityRef.current = 1.5;
           onFatalCollision();
           return;
@@ -1080,7 +1100,7 @@ function EnvironmentInner({
           continue;
         }
 
-        if (distanceSquaredToPosition(shipPos, droid.position) < (droid.size * 0.9 + 2.4) ** 2) {
+        if (distanceSquaredToPosition(shipPos, droid.position) < (droid.size * 0.9 + 2.4 * SHIP_SIZE_MULTIPLIER) ** 2) {
           invulnerabilityRef.current = 1.5;
           onFatalCollision();
           return;
@@ -1107,7 +1127,7 @@ function EnvironmentInner({
         return;
       }
 
-      if (distanceSquaredToPosition(shipPos, orb.position) < (orb.scale + 2.1) ** 2) {
+      if (distanceSquaredToPosition(shipPos, orb.position) < (orb.scale + 2.1 * SHIP_SIZE_MULTIPLIER) ** 2) {
         orb.collected = true;
         orb.collectionProgress = 0;
         orb.respawnTimer = 6 + Math.random() * 4;
@@ -1126,7 +1146,7 @@ function EnvironmentInner({
         return;
       }
 
-      if (distanceSquaredToPosition(shipPos, cluster.position) < (cluster.scale + 2.4) ** 2) {
+      if (distanceSquaredToPosition(shipPos, cluster.position) < (cluster.scale + 2.4 * SHIP_SIZE_MULTIPLIER) ** 2) {
         cluster.collected = true;
         cluster.collectionProgress = 0;
         cluster.respawnTimer = 18 + Math.random() * 6;
@@ -1145,7 +1165,7 @@ function EnvironmentInner({
         return;
       }
 
-      if (distanceSquaredToPosition(shipPos, pickup.position) < (pickup.scale + 2.2) ** 2) {
+      if (distanceSquaredToPosition(shipPos, pickup.position) < (pickup.scale + 2.2 * SHIP_SIZE_MULTIPLIER) ** 2) {
         pickup.collected = true;
         pickup.collectionProgress = 0;
         pickup.respawnTimer = 10 + Math.random() * 5;
@@ -1160,34 +1180,7 @@ function EnvironmentInner({
 
   return (
     <>
-      <points>
-        <bufferGeometry>
-          <bufferAttribute attach="attributes-position" args={[starPositions, 3]} />
-        </bufferGeometry>
-        <pointsMaterial
-          color="#ffffff"
-          opacity={0.72}
-          size={1.1}
-          sizeAttenuation
-          transparent
-        />
-      </points>
-
-      <points>
-        <bufferGeometry>
-          <bufferAttribute attach="attributes-position" args={[particlePositions, 3]} />
-        </bufferGeometry>
-        <pointsMaterial
-          color="#76c7ff"
-          opacity={0.35}
-          size={0.45}
-          sizeAttenuation
-          transparent
-        />
-      </points>
-
-      <gridHelper args={[1700, 220, "#4ca7ff", "#163b78"]} position={[0, -5, 0]} />
-      <fog attach="fog" args={["#8ec9ff", 230, 1250]} />
+      <fog attach="fog" args={["#18213b", 500, 1800]} />
       <ambientLight color="#d8edff" intensity={0.58} />
       <directionalLight color="#eef8ff" intensity={1.35} position={[50, 80, 30]} />
       <directionalLight color="#83c8ff" intensity={0.6} position={[-30, 20, -50]} />
@@ -1235,9 +1228,9 @@ function EnvironmentInner({
             }}
             rotation={[asteroid.rotation, asteroid.rotation * 0.5, 0]}
           >
-            <icosahedronGeometry args={[asteroid.scale, 0]} />
+            <primitive object={spaceModels.asteroids[index]} attach="geometry" />
             <meshStandardMaterial
-              color="#5a4937"
+              vertexColors color="#ffffff"
               metalness={0.08}
               opacity={1}
               roughness={0.92}
@@ -1275,21 +1268,12 @@ function EnvironmentInner({
       {obstaclesRef.current.map((obstacle, index) => (
         <group key={`obstacle-${obstacle.id}`}>
           <mesh
-            ref={(element) => {
-              obstacleRefs.current[index] = element;
-            }}
-          >
-            <boxGeometry args={obstacle.size} />
-            <meshStandardMaterial
-              color={obstacle.color}
-              emissive={obstacle.emissive}
-              emissiveIntensity={0.25}
-              metalness={0.45}
-              opacity={1}
-              roughness={0.35}
-              transparent
-            />
-          </mesh>
+            ref={(element) => { obstacleRefs.current[index] = element; }}
+            geometry={spaceModels.obstacles[index].geometry}
+            material={spaceModels.obstacles[index].material}
+            scale={spaceModels.obstacles[index].scale}
+            dispose={null}
+          />
 
           {Array.from({ length: 4 }).map((_, shardIndex) => (
             <mesh
@@ -1332,11 +1316,7 @@ function EnvironmentInner({
             }}
             visible={false}
           >
-            {hazard.shape === "sphere" ? (
-              <sphereGeometry args={[hazard.scale, 18, 18]} />
-            ) : (
-              <icosahedronGeometry args={[hazard.scale, 0]} />
-            )}
+            <primitive object={spaceModels.meteor} attach="geometry" />
             <meshStandardMaterial
               color="#0b0b10"
               emissive="#1f2230"
@@ -1386,27 +1366,18 @@ function EnvironmentInner({
               fuelOrbRefs.current[index] = element;
             }}
           >
-            <icosahedronGeometry args={[orb.scale, 0]} />
+            <primitive object={spaceModels.fuels[index]} attach="geometry" />
             <meshStandardMaterial
-              color="#ffb74d"
-              emissive="#ff7a00"
-              emissiveIntensity={0.72}
+              vertexColors color="#ffffff"
+              emissive="#2f7180"
+              emissiveIntensity={0.28}
               metalness={0.1}
               opacity={1}
               roughness={0.28}
               transparent
             />
           </mesh>
-          {!reducedEffects || index % 2 === 0 ? (
-            <pointLight
-              ref={(element) => {
-                fuelLightRefs.current[index] = element;
-              }}
-              color="#ff8c1a"
-              distance={18}
-              intensity={2.5}
-            />
-          ) : null}
+
         </group>
       ))}
 
@@ -1417,17 +1388,13 @@ function EnvironmentInner({
             amethystRefs.current[index] = element;
           }}
         >
-          <primitive object={amethystInstances[index]} />
-          {!reducedEffects || index % 2 === 0 ? (
-            <pointLight
-              ref={(element) => {
-                amethystGlowRefs.current[index] = element;
-              }}
-              color="#b084ff"
-              distance={22}
-              intensity={2.4}
-            />
-          ) : null}
+          <mesh geometry={amethystGeometry} dispose={null}>
+            <meshPhysicalMaterial vertexColors flatShading color="#ffffff"
+              roughness={0.22} metalness={0.08} clearcoat={0.8}
+              clearcoatRoughness={0.16} envMapIntensity={1.1}
+              emissive="#6a22b0" emissiveIntensity={0.28} />
+          </mesh>
+
         </group>
       ))}
 
@@ -1449,16 +1416,7 @@ function EnvironmentInner({
               transparent
             />
           </mesh>
-          {!reducedEffects || index % 2 === 0 ? (
-            <pointLight
-              ref={(element) => {
-                boostPickupLightRefs.current[index] = element;
-              }}
-              color="#4dff88"
-              distance={20}
-              intensity={2.3}
-            />
-          ) : null}
+
         </group>
       ))}
 
@@ -1547,16 +1505,7 @@ function EnvironmentInner({
               />
             </mesh>
 
-            {!reducedEffects || checkpoint.id % 2 === 0 ? (
-              <pointLight
-                ref={(element) => {
-                  checkpointLightRefs.current[checkpoint.id] = element;
-                }}
-                color="#d8b4fe"
-                distance={15}
-                intensity={3}
-              />
-            ) : null}
+
           </group>
         );
       })}

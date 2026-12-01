@@ -3,10 +3,11 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 
-import { Stars, useGLTF } from "@react-three/drei";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { useGLTF } from "@react-three/drei";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 
+import { SHIP_SIZE_MULTIPLIER, OBJECT_SIZE_MULTIPLIER, COLLISION_MODEL_SIZE_MULTIPLIER } from "./scale";
 import { Environment } from "./Environment";
 import { FollowCamera } from "./FollowCamera";
 import { HUD } from "./HUD";
@@ -25,17 +26,19 @@ import {
   type GameData,
   type ObstacleData,
 } from "./types";
+import { SpaceSky } from "./SpaceSky";
+import type { FlightInput } from "./gamepad";
 import { useKeyboard } from "./useKeyboard";
 
 const MODEL_SCALE = 3;
-const OBSTACLE_COUNT = 192;
+const OBSTACLE_COUNT = 90;
 const ASTEROID_COUNT = 92;
 const FALLING_HAZARD_COUNT = 28;
 const PLAY_AREA_RANGE = 520;
 const FUEL_ORB_COUNT = 30;
 const AMETHYST_CLUSTER_COUNT = 10;
 const BOOST_PICKUP_COUNT = 14;
-const ENEMY_DROID_COUNT = 16;
+const ENEMY_DROID_COUNT = 44;
 const ENEMY_LASER_POOL_SIZE = 64;
 const MIN_SHIP_ALTITUDE = 1.5;
 const MAX_SHIP_ALTITUDE = ELEVATION_LEVELS[ELEVATION_LEVELS.length - 1] + 12;
@@ -99,59 +102,31 @@ export function Game() {
   const flightAudioRef = useRef<FlightAudioNodes | null>(null);
   const musicAudioRef = useRef<HTMLAudioElement | null>(null);
   const audioUnlockedRef = useRef(false);
-  const hudSyncFrameRef = useRef<number | null>(null);
   const lastHudSyncTimeRef = useRef(0);
   const obstacleSoundTimeRef = useRef(0);
   const shipGroupRef = useRef<THREE.Group>(null);
-  const obstaclesRef = useRef<ObstacleData[]>(
-    createObstacles(deviceProfile.obstacleCount, PLAY_AREA_RANGE),
-  );
-  const asteroidsRef = useRef<AsteroidData[]>(
-    createAsteroids(deviceProfile.asteroidCount, PLAY_AREA_RANGE + 60),
-  );
-  const fallingHazardsRef = useRef<FallingHazardData[]>(
-    createFallingHazards(deviceProfile.fallingHazardCount, PLAY_AREA_RANGE),
-  );
-  const fuelOrbsRef = useRef<FuelOrbData[]>(
-    createFuelOrbs(deviceProfile.fuelOrbCount, PLAY_AREA_RANGE),
-  );
-  const amethystClustersRef = useRef<AmethystClusterData[]>(
-    createAmethystClusters(AMETHYST_CLUSTER_COUNT, PLAY_AREA_RANGE),
-  );
-  const boostPickupsRef = useRef<BoostPickupData[]>(
-    createBoostPickups(deviceProfile.boostPickupCount, PLAY_AREA_RANGE),
-  );
-  const enemyDroidsRef = useRef<EnemyDroidData[]>(
-    createEnemyDroids(deviceProfile.enemyDroidCount, PLAY_AREA_RANGE),
-  );
-  const enemyLasersRef = useRef<EnemyLaserData[]>(
-    createEnemyLasers(ENEMY_LASER_POOL_SIZE),
-  );
+  const obstaclesRef = useRef<ObstacleData[]>(useMemo(() => createObstacles(deviceProfile.obstacleCount, PLAY_AREA_RANGE), [deviceProfile]));
+  const asteroidsRef = useRef<AsteroidData[]>(useMemo(() => createAsteroids(deviceProfile.asteroidCount, PLAY_AREA_RANGE + 60), [deviceProfile]));
+  const fallingHazardsRef = useRef<FallingHazardData[]>(useMemo(() => createFallingHazards(deviceProfile.fallingHazardCount, PLAY_AREA_RANGE), [deviceProfile]));
+  const fuelOrbsRef = useRef<FuelOrbData[]>(useMemo(() => createFuelOrbs(deviceProfile.fuelOrbCount, PLAY_AREA_RANGE), [deviceProfile]));
+  const amethystClustersRef = useRef<AmethystClusterData[]>(useMemo(() => createAmethystClusters(AMETHYST_CLUSTER_COUNT, PLAY_AREA_RANGE), [deviceProfile]));
+  const boostPickupsRef = useRef<BoostPickupData[]>(useMemo(() => createBoostPickups(deviceProfile.boostPickupCount, PLAY_AREA_RANGE), [deviceProfile]));
+  const enemyDroidsRef = useRef<EnemyDroidData[]>(useMemo(() => createEnemyDroids(deviceProfile.enemyDroidCount, PLAY_AREA_RANGE), [deviceProfile]));
+  const enemyLasersRef = useRef<EnemyLaserData[]>(useMemo(() => createEnemyLasers(ENEMY_LASER_POOL_SIZE), [deviceProfile]));
   const keys = useKeyboard();
+  const [runId, setRunId] = useState(0);
 
   const syncHudData = useCallback((immediate = false) => {
     const now = typeof performance === "undefined" ? Date.now() : performance.now();
 
     if (immediate || now - lastHudSyncTimeRef.current >= HUD_SYNC_INTERVAL_MS) {
-      if (hudSyncFrameRef.current !== null) {
-        window.cancelAnimationFrame(hudSyncFrameRef.current);
-        hudSyncFrameRef.current = null;
-      }
 
       lastHudSyncTimeRef.current = now;
       setHudData({ ...gameDataRef.current });
       return;
     }
 
-    if (hudSyncFrameRef.current !== null) {
-      return;
-    }
 
-    hudSyncFrameRef.current = window.requestAnimationFrame(() => {
-      hudSyncFrameRef.current = null;
-      lastHudSyncTimeRef.current = typeof performance === "undefined" ? Date.now() : performance.now();
-      setHudData({ ...gameDataRef.current });
-    });
   }, []);
 
   const updateGameData = useCallback((partial: Partial<GameData>, immediate = false) => {
@@ -606,9 +581,6 @@ export function Game() {
 
   useEffect(() => {
     return () => {
-      if (hudSyncFrameRef.current !== null) {
-        window.cancelAnimationFrame(hudSyncFrameRef.current);
-      }
       const context = audioContextRef.current;
       if (flightAudioRef.current && context && context.state !== "closed") {
         const { thrusterOscillator, boostOscillator, masterGain } = flightAudioRef.current;
@@ -636,6 +608,7 @@ export function Game() {
       highScore: gameDataRef.current.highScore,
     };
 
+    setRunId(id => id + 1);
     gameDataRef.current = newData;
     setHudData(newData);
     lastHudSyncTimeRef.current = typeof performance === "undefined" ? Date.now() : performance.now();
@@ -778,7 +751,7 @@ export function Game() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== "Escape") {
+      if (event.repeat || event.code !== "Escape") {
         return;
       }
 
@@ -789,21 +762,33 @@ export function Game() {
       }
     };
 
+    const handleControllerMenu = () => {
+      if (gameDataRef.current.state === "playing") handlePause();
+      else if (gameDataRef.current.state === "paused") handleResume();
+      else handleStart();
+    };
+    const handleBlur = () => { if (gameDataRef.current.state === "playing") handlePause(); };
+    window.addEventListener("ark-controller-menu", handleControllerMenu);
+    window.addEventListener("blur", handleBlur);
+    window.addEventListener("gamepaddisconnected", handleBlur);
     window.addEventListener("keydown", handleKeyDown);
 
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("ark-controller-menu", handleControllerMenu);
+      window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("gamepaddisconnected", handleBlur);
     };
-  }, [handlePause, handleResume]);
+  }, [handlePause, handleResume, handleStart]);
 
   return (
     <div className="relative h-full w-full select-none overflow-hidden bg-black">
       <Canvas
-        camera={{ fov: 70, near: 0.1, far: 1000 }}
+        camera={{ fov: 70, near: 0.1, far: 2200 }}
         dpr={deviceProfile.canvasDpr}
         gl={{
           antialias: deviceProfile.antialias,
-          powerPreference: deviceProfile.reducedEffects ? "high-performance" : "default",
+          powerPreference: "high-performance",
         }}
         onCreated={({ gl }) => {
           gl.toneMapping = THREE.ACESFilmicToneMapping;
@@ -811,19 +796,10 @@ export function Game() {
         }}
         style={{ inset: 0, position: "absolute" }}
       >
-        <color attach="background" args={["#9ccfff"]} />
-        <Stars
-          count={deviceProfile.starCount}
-          depth={100}
-          factor={3}
-          fade
-          radius={300}
-          saturation={0.5}
-          speed={0.5}
-        />
+        <Suspense fallback={null}><SpaceSky count={deviceProfile.starCount} /></Suspense>
 
         <Suspense fallback={null}>
-          <ShipWrapper
+          <ShipWrapper key={`ship-${runId}`}
             gameData={gameDataRef}
             keys={keys}
             onFlightAudioChange={updateFlightAudio}
@@ -833,10 +809,10 @@ export function Game() {
           />
         </Suspense>
 
-        <FollowCamera gameData={gameDataRef} shipRef={shipGroupRef} />
+        <FollowCamera key={`camera-${runId}`} gameData={gameDataRef} shipRef={shipGroupRef} />
 
         <Suspense fallback={null}>
-          <Environment
+          <Environment key={`environment-${runId}`}
             amethystClustersRef={amethystClustersRef}
             asteroidsRef={asteroidsRef}
             boostPickupsRef={boostPickupsRef}
@@ -858,7 +834,7 @@ export function Game() {
           />
         </Suspense>
 
-        <Projectiles
+        <Projectiles key={`projectiles-${runId}`}
           asteroidsRef={asteroidsRef}
           enemyDroidsRef={enemyDroidsRef}
           fallingHazardsRef={fallingHazardsRef}
@@ -897,7 +873,7 @@ export function Game() {
 }
 
 interface ShipWrapperProps {
-  keys: MutableRefObject<Record<string, boolean>>;
+  keys: MutableRefObject<FlightInput>;
   gameData: MutableRefObject<GameData>;
   onFlightAudioChange: (thrusting: boolean, boosting: boolean, speedRatio: number) => void;
   onOutOfFuel: () => void;
@@ -914,23 +890,25 @@ function ShipWrapper({
   shipGroupRef,
 }: ShipWrapperProps) {
   return (
-    <group ref={shipGroupRef}>
-      <ShieldStatusIcon gameData={gameData} />
-      <ShieldAura gameData={gameData} />
-      <SpaceshipInner
-        gameData={gameData}
-        keys={keys}
-        onFlightAudioChange={onFlightAudioChange}
-        onOutOfFuel={onOutOfFuel}
-        onUpdate={onUpdate}
-        parentRef={shipGroupRef}
-      />
+    <group ref={shipGroupRef} position={[0, 5, 0]}>
+      <group scale={SHIP_SIZE_MULTIPLIER}>
+        <ShieldStatusIcon gameData={gameData} />
+        <ShieldAura gameData={gameData} />
+        <SpaceshipInner
+          gameData={gameData}
+          keys={keys}
+          onFlightAudioChange={onFlightAudioChange}
+          onOutOfFuel={onOutOfFuel}
+          onUpdate={onUpdate}
+          parentRef={shipGroupRef}
+        />
+      </group>
     </group>
   );
 }
 
 interface SpaceshipInnerProps {
-  keys: MutableRefObject<Record<string, boolean>>;
+  keys: MutableRefObject<FlightInput>;
   gameData: MutableRefObject<GameData>;
   onFlightAudioChange: (thrusting: boolean, boosting: boolean, speedRatio: number) => void;
   onOutOfFuel: () => void;
@@ -950,12 +928,34 @@ function SpaceshipInner({
   const bankRef = useRef(0);
   const rollRef = useRef(0);
   const pitchRef = useRef(0);
+  const aimPitchRef = useRef(0);
+  const verticalSpeedRef = useRef(0);
   const flameGroupRef = useRef<THREE.Group>(null);
   const flameCoreRefs = useRef<(THREE.Mesh | null)[]>([]);
   const flameOuterRefs = useRef<(THREE.Mesh | null)[]>([]);
   const flameLightRef = useRef<THREE.PointLight>(null);
   const directionRef = useRef(new THREE.Vector3());
-  const { scene } = useGLTF("/models/spaceship.glb");
+  const { scene } = useGLTF("/models/web/spaceship-flight.glb");
+  const gl = useThree((state) => state.gl);
+  const shipModel = useMemo(() => {
+    // Each run owns its scene graph; geometry and textures remain cached.
+    const model = scene.clone(true);
+    const anisotropy = Math.min(8, gl.capabilities.getMaxAnisotropy());
+    model.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      materials.forEach((material: THREE.MeshStandardMaterial) => {
+        material.transparent = false;
+        material.opacity = 1;
+        material.depthWrite = true;
+        material.envMapIntensity = 0.65;
+        [material.map, material.normalMap].forEach((texture) => {
+          if (texture) { texture.anisotropy = anisotropy; texture.needsUpdate = true; }
+        });
+      });
+    });
+    return model;
+  }, [scene, gl]);
 
   useFrame((state, delta) => {
     if (!parentRef.current || gameData.current.state !== "playing") {
@@ -969,28 +969,38 @@ function SpaceshipInner({
     const pressedKeys = keys.current;
     const d = Math.min(delta, 0.05);
     const ship = parentRef.current;
+    ship.rotation.order = "YXZ";
     const elapsed = state.clock.elapsedTime;
 
-    const thrust = pressedKeys.KeyW || pressedKeys.ArrowUp;
-    const brake = pressedKeys.KeyS || pressedKeys.ArrowDown;
-    const turnLeft = pressedKeys.KeyA || pressedKeys.ArrowLeft;
-    const turnRight = pressedKeys.KeyD || pressedKeys.ArrowRight;
+    const padY = Number(pressedKeys.PadY || 0);
+    const strafe = Number(pressedKeys.PadX || 0);
+    const lookX = Number(pressedKeys.PadLookX || 0);
+    const lookY = Number(pressedKeys.PadLookY || 0);
+    const thrust = Boolean(pressedKeys.KeyW || pressedKeys.ArrowUp || Math.abs(padY) > 0 || Math.abs(strafe) > 0 || pressedKeys.PadBoost);
+    const brake = Boolean(pressedKeys.KeyS || pressedKeys.ArrowDown || padY > 0);
+    const turnLeft = Boolean(pressedKeys.KeyA || pressedKeys.ArrowLeft);
+    const turnRight = Boolean(pressedKeys.KeyD || pressedKeys.ArrowRight);
     const rollLeft = pressedKeys.KeyQ;
     const rollRight = pressedKeys.KeyE;
-    const ascend = pressedKeys.KeyR;
-    const descend = pressedKeys.KeyF;
-    const boost = pressedKeys.KeyB;
+    const ascend = Boolean(pressedKeys.KeyR || pressedKeys.PadAscend);
+    const descend = Boolean(pressedKeys.KeyF || pressedKeys.PadDescend);
+    const boost = Boolean(pressedKeys.KeyB || pressedKeys.PadBoost);
+    const throttle = pressedKeys.KeyW || pressedKeys.ArrowUp || pressedKeys.PadBoost ? 1 : Math.abs(padY);
 
     const maxSpeed = boost && gameData.current.boostMeter > 0 ? 180 : 120;
     const acceleration = boost && gameData.current.boostMeter > 0 ? 80 : 40;
 
-    if (thrust) {
+    const usingPad = Boolean(pressedKeys.PadConnected) && !pressedKeys.KeyW && !pressedKeys.KeyS && !pressedKeys.ArrowUp && !pressedKeys.ArrowDown;
+    if (usingPad) {
+      const targetSpeed = (pressedKeys.PadBoost && padY === 0 ? 1 : -padY) * maxSpeed;
+      velocityRef.current += (targetSpeed - velocityRef.current) * (1 - Math.exp(-10*d));
+    } else if (thrust) {
       velocityRef.current = Math.min(
-        velocityRef.current + acceleration * d,
-        maxSpeed,
+        velocityRef.current + acceleration * throttle * d,
+        maxSpeed * throttle,
       );
     } else if (brake) {
-      velocityRef.current = Math.max(velocityRef.current - 60 * d, -20);
+      velocityRef.current = Math.max(velocityRef.current - 60 * (pressedKeys.KeyS || pressedKeys.ArrowDown ? 1 : padY) * d, -20);
     } else {
       velocityRef.current *= 1 - 1.5 * d;
 
@@ -1019,7 +1029,8 @@ function SpaceshipInner({
       ship.rotation.y -= turnRate * d;
     }
 
-    const targetBank = turnLeft ? 0.4 : turnRight ? -0.4 : 0;
+    ship.rotation.y -= lookX * turnRate * d;
+    const targetBank = turnLeft ? 0.4 : turnRight ? -0.4 : -strafe * 0.25 - lookX * 0.2;
     bankRef.current += (targetBank - bankRef.current) * 4 * d;
 
     if (rollLeft) {
@@ -1031,27 +1042,21 @@ function SpaceshipInner({
     }
 
     rollRef.current *= 1 - 2 * d;
-    const targetPitch = ascend ? -0.22 : descend ? 0.22 : 0;
+    aimPitchRef.current = THREE.MathUtils.clamp(aimPitchRef.current - lookY * 1.5 * d, -0.65, 0.65);
+    const targetPitch = aimPitchRef.current + (ascend ? 0.12 : descend ? -0.12 : 0);
     pitchRef.current += (targetPitch - pitchRef.current) * 4 * d;
     ship.rotation.x = pitchRef.current;
     ship.rotation.z = bankRef.current + rollRef.current;
 
-    const direction = directionRef.current.set(0, 0, -1).applyQuaternion(ship.quaternion);
+    const direction = directionRef.current.set(-Math.sin(ship.rotation.y), 0, -Math.cos(ship.rotation.y));
 
     ship.position.addScaledVector(direction, velocityRef.current * d);
-    if (ascend) {
-      ship.position.y = Math.min(MAX_SHIP_ALTITUDE, ship.position.y + 30 * d);
-    } else if (descend) {
-      ship.position.y = Math.max(MIN_SHIP_ALTITUDE, ship.position.y - 28 * d);
-    } else {
-      ship.position.y = THREE.MathUtils.clamp(
-        ship.position.y,
-        MIN_SHIP_ALTITUDE,
-        MAX_SHIP_ALTITUDE,
-      );
-    }
-
-    const score = gameData.current.score + velocityRef.current * d * 0.1;
+    ship.position.x += Math.cos(ship.rotation.y) * strafe * (boostingNow ? 90 : 55) * d;
+    ship.position.z -= Math.sin(ship.rotation.y) * strafe * (boostingNow ? 90 : 55) * d;
+    const verticalTarget = (Number(ascend) - Number(descend)) * 30;
+    verticalSpeedRef.current += (verticalTarget - verticalSpeedRef.current) * (1 - Math.exp(-10*d));
+    ship.position.y = THREE.MathUtils.clamp(ship.position.y + verticalSpeedRef.current*d, MIN_SHIP_ALTITUDE, MAX_SHIP_ALTITUDE);
+    const score = gameData.current.score + Math.abs(velocityRef.current) * d * 0.1;
     const fuelBurnRate =
       0.95 + (Math.abs(velocityRef.current) / 120) * 0.8 + (boostingNow ? 2.2 : 0);
     const nextFuel = Math.max(0, gameData.current.fuel - fuelBurnRate * d);
@@ -1104,6 +1109,8 @@ function SpaceshipInner({
       {
         fuel: nextFuel,
         speed: Math.abs(velocityRef.current),
+        altitude: ship.position.y,
+        controllerConnected: Boolean(pressedKeys.PadConnected),
         boostMeter: nextBoost,
         amethystShieldTime: nextShieldTime,
         isBoosting: boostingNow,
@@ -1115,7 +1122,7 @@ function SpaceshipInner({
 
   return (
     <>
-      <primitive object={scene} rotation={[0, -Math.PI / 2, 0]} scale={MODEL_SCALE} />
+      <primitive object={shipModel} dispose={null} rotation={[0, -Math.PI / 2, 0]} scale={MODEL_SCALE} />
       <group ref={flameGroupRef} position={[0, -0.2, 8.6]} visible={false}>
         {[
           { position: [-2.15, -0.1, 0.2] as [number, number, number], scale: 1.15 },
@@ -1259,9 +1266,9 @@ function createObstacles(count: number, range: number): ObstacleData[] {
   ];
 
   return Array.from({ length: count }, (_, index) => {
-    const width = 4.5 + Math.random() * 7.5;
-    const height = 5 + Math.random() * 12;
-    const depth = 4.5 + Math.random() * 7.5;
+    const width = (4.5 + Math.random() * 7.5) * OBJECT_SIZE_MULTIPLIER * COLLISION_MODEL_SIZE_MULTIPLIER;
+    const height = (4 + Math.random() * 7) * OBJECT_SIZE_MULTIPLIER * COLLISION_MODEL_SIZE_MULTIPLIER;
+    const depth = (4.5 + Math.random() * 7.5) * OBJECT_SIZE_MULTIPLIER * COLLISION_MODEL_SIZE_MULTIPLIER;
     const palette = obstaclePalettes[index % obstaclePalettes.length];
     const level = ELEVATION_LEVELS[index % ELEVATION_LEVELS.length];
     const laneSpread = index % 2 === 0 ? 7 : 10;
@@ -1270,12 +1277,17 @@ function createObstacles(count: number, range: number): ObstacleData[] {
     const corridorZ =
       (Math.random() - 0.5) * range * 1.04 + ((index % 10) - 4.5) * 24;
 
+    // Leave room around the launch point even with the enlarged structures.
+    const spawnX = THREE.MathUtils.clamp(corridorX, -range, range);
+    let spawnZ = THREE.MathUtils.clamp(corridorZ, -range, range);
+    if (Math.hypot(spawnX, spawnZ) < 45) spawnZ -= 80;
+
     return {
       id: index,
       position: [
-        THREE.MathUtils.clamp(corridorX, -range, range),
+        spawnX,
         level + (Math.random() - 0.5) * laneSpread,
-        THREE.MathUtils.clamp(corridorZ, -range, range),
+        spawnZ,
       ],
       size: [width, height, depth],
       color: palette.color,
@@ -1295,7 +1307,7 @@ function createAsteroids(count: number, range: number): AsteroidData[] {
         (Math.random() - 0.5) * 10,
       (Math.random() - 0.5) * range * 2,
     ],
-    scale: 2.4 + Math.random() * 4.8,
+    scale: (2.4 + Math.random() * 4.8) * OBJECT_SIZE_MULTIPLIER,
     rotation: Math.random() * Math.PI * 2,
     destroyed: false,
     destructionProgress: 0,
@@ -1307,7 +1319,7 @@ function createFallingHazards(count: number, range: number): FallingHazardData[]
     id: index,
     shape: Math.random() > 0.5 ? "sphere" : "icosahedron",
     position: [0, -200, 0],
-    scale: 2.6 + Math.random() * 2.8,
+    scale: (2.6 + Math.random() * 2.8) * OBJECT_SIZE_MULTIPLIER,
     velocity: 18 + Math.random() * 14,
     active: false,
     destroyed: false,
@@ -1324,7 +1336,7 @@ function createFuelOrbs(count: number, range: number): FuelOrbData[] {
         (Math.random() - 0.5) * 7,
       (Math.random() - 0.5) * range * 1.7,
     ],
-    scale: 2.5 + Math.random() * 0.9,
+    scale: (2.5 + Math.random() * 0.9) * OBJECT_SIZE_MULTIPLIER,
     collected: false,
     collectionProgress: 0,
     respawnTimer: 0,
@@ -1339,7 +1351,7 @@ function createAmethystClusters(count: number, range: number): AmethystClusterDa
       ELEVATION_LEVELS[index % ELEVATION_LEVELS.length] + (Math.random() - 0.5) * 6,
       (Math.random() - 0.5) * range * 1.45,
     ],
-    scale: 1.8 + Math.random() * 0.45,
+    scale: (1.8 + Math.random() * 0.45) * OBJECT_SIZE_MULTIPLIER * 1.25,
     collected: false,
     collectionProgress: 0,
     respawnTimer: 0,
@@ -1354,7 +1366,7 @@ function createBoostPickups(count: number, range: number): BoostPickupData[] {
       ELEVATION_LEVELS[index % ELEVATION_LEVELS.length] + (Math.random() - 0.5) * 6,
       (Math.random() - 0.5) * range * 1.5,
     ],
-    scale: 2 + Math.random() * 0.45,
+    scale: (2 + Math.random() * 0.45) * OBJECT_SIZE_MULTIPLIER,
     collected: false,
     collectionProgress: 0,
     respawnTimer: 0,
@@ -1368,9 +1380,9 @@ function createEnemyDroids(count: number, range: number): EnemyDroidData[] {
     "left_to_right",
     "right_to_left",
   ];
-  const columns = Math.min(6, count);
-  const depthSpacing = 132;
-  const horizontalSpacing = 116;
+  const columns = Math.min(9, count);
+  const depthSpacing = 96;
+  const horizontalSpacing = 96;
 
   return Array.from({ length: count }, (_, index) => {
     const level = ELEVATION_LEVELS[index % ELEVATION_LEVELS.length];
@@ -1394,7 +1406,7 @@ function createEnemyDroids(count: number, range: number): EnemyDroidData[] {
       id: index,
       basePosition,
       position: [...basePosition],
-      size: 4 + Math.random() * 2.5,
+      size: (4 + Math.random() * 2.5) * OBJECT_SIZE_MULTIPLIER,
       movement: movementPatterns[index % movementPatterns.length],
       moveRange: 8 + Math.random() * 12,
       moveSpeed: 0.75 + Math.random() * 0.9,
@@ -1433,7 +1445,7 @@ function getDeviceProfile(): DeviceProfile {
       antialias: true,
       asteroidCount: ASTEROID_COUNT,
       boostPickupCount: BOOST_PICKUP_COUNT,
-      canvasDpr: [1, 1.75],
+      canvasDpr: [1, 1.5],
       enemyDroidCount: ENEMY_DROID_COUNT,
       fallingHazardCount: FALLING_HAZARD_COUNT,
       fuelOrbCount: FUEL_ORB_COUNT,
@@ -1462,11 +1474,11 @@ function getDeviceProfile(): DeviceProfile {
     antialias: !reducedEffects,
     asteroidCount: reducedEffects ? 64 : ASTEROID_COUNT,
     boostPickupCount: reducedEffects ? 10 : BOOST_PICKUP_COUNT,
-    canvasDpr: reducedEffects ? [1, 1.3] : [1, 1.75],
-    enemyDroidCount: reducedEffects ? 10 : ENEMY_DROID_COUNT,
+    canvasDpr: reducedEffects ? [1, 1.15] : [1, 1.5],
+    enemyDroidCount: ENEMY_DROID_COUNT,
     fallingHazardCount: reducedEffects ? 18 : FALLING_HAZARD_COUNT,
     fuelOrbCount: reducedEffects ? 22 : FUEL_ORB_COUNT,
-    obstacleCount: reducedEffects ? 128 : OBSTACLE_COUNT,
+    obstacleCount: reducedEffects ? 60 : OBSTACLE_COUNT,
     reducedEffects,
     starCount: reducedEffects ? 1500 : 4200,
     toneMappingExposure: reducedEffects ? 1.05 : 1.2,

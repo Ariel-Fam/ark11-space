@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 const flightControls = [
+  { keycap: "LEFT / RIGHT STICK", title: "Goku-style flight", description: "Left stick moves forward, backward, or sideways relative to your heading. Right stick turns and aims. Release the stick to settle into a hover. X rises and Circle descends independently of movement." },
   {
     keycap: "W / Up",
     title: "Accelerate",
@@ -22,7 +23,7 @@ const flightControls = [
     description: "Use Q to roll left and E to roll right for quick style and micro-adjustments around hazards.",
   },
   {
-    keycap: "R / F",
+    keycap: "R / F · X / Circle",
     title: "Elevation Shift",
     description: "Climb or descend between the nine traversal lanes to avoid collisions.",
   },
@@ -30,24 +31,24 @@ const flightControls = [
 
 const combatControls = [
   {
-    keycap: "V / Space",
+    keycap: "V / Space / R2",
     title: "Fire Lasers",
     description: "Destroy droids, asteroids, and hazards before they collapse your route.",
   },
   {
-    keycap: "B + Forward Thrust",
+    keycap: "B + Forward / L2",
     title: "Boost",
     description: "Convert stored boost charge into a burst of speed for escapes and repositioning.",
   },
   {
-    keycap: "Esc",
+    keycap: "Esc / Options",
     title: "Pause",
     description: "Open the pause overlay to resume, mute music, mute SFX, or review controls.",
   },
 ];
 
 const survivalTips = [
-  "Orange pickups restore fuel, so route toward them before your tank gets critical.",
+  "Cyan fuel cells with orange couplings restore fuel, so route toward them before your tank gets critical.",
   "Green pickups refill boost faster than passive recharge, which helps during heavy droid pressure.",
   "Purple amethyst grants a 30-second shield and is worth grabbing before dense obstacle clusters.",
   "Solid terrain blocks hostile laser fire, so obstacles can be used as cover when droids line up shots.",
@@ -306,10 +307,10 @@ export default function ControlsPage() {
           <div className="grid gap-4 md:grid-cols-4">
             <QuickCard label="Move" value="WASD / Arrows" />
             <QuickCard label="Roll" value="Q left / E right" />
-            <QuickCard label="Elevation" value="R / F" />
-            <QuickCard label="Fire" value="V / Space" />
+            <QuickCard label="Elevation" value="R / F · X / Circle" />
+            <QuickCard label="Fire" value="V / Space / R2" />
             <QuickCard label="Boost" value="B while thrusting" />
-            <QuickCard label="Pause" value="Esc" />
+            <QuickCard label="Pause" value="Esc / Options" />
             <QuickCard label="Shield" value="4 droid laser hits" />
             <QuickCard label="Health" value="3 droid laser hits" />
             <QuickCard label="Droid Types" value="Still, vertical, side sweep" />

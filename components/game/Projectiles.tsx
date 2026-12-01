@@ -1,8 +1,10 @@
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import type { MutableRefObject } from "react";
 
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import type { FlightInput } from "./gamepad";
+import { segmentHitsBox, segmentHitsSphere } from "./collision";
 
 import type {
   AsteroidData,
@@ -14,7 +16,7 @@ import type {
 
 interface ProjectilesProps {
   shipRef: MutableRefObject<THREE.Group | null>;
-  keys: MutableRefObject<Record<string, boolean>>;
+  keys: MutableRefObject<FlightInput>;
   gameData: MutableRefObject<GameData>;
   obstaclesRef: MutableRefObject<ObstacleData[]>;
   asteroidsRef: MutableRefObject<AsteroidData[]>;
@@ -24,180 +26,70 @@ interface ProjectilesProps {
   onObstacleDestroyed: () => void;
 }
 
-interface Projectile {
-  pos: THREE.Vector3;
-  dir: THREE.Vector3;
-  life: number;
-}
+const POOL_SIZE = 20;
 
-function distanceSquaredToPosition(
-  source: THREE.Vector3,
-  position: [number, number, number],
-) {
-  const dx = source.x - position[0];
-  const dy = source.y - position[1];
-  const dz = source.z - position[2];
-  return dx * dx + dy * dy + dz * dz;
-}
-
-export function Projectiles({
-  shipRef,
-  keys,
-  gameData,
-  obstaclesRef,
-  asteroidsRef,
-  fallingHazardsRef,
-  enemyDroidsRef,
-  onHazardDestroyed,
-  onObstacleDestroyed,
-}: ProjectilesProps) {
-  const projectiles = useRef<Projectile[]>([]);
-  const meshRefs = useRef<(THREE.Mesh | null)[]>([]);
-  const cooldownRef = useRef(0);
-  const maxProjectiles = 20;
-  const forwardAxisRef = useRef(new THREE.Vector3(0, 0, 1));
-  const spawnDirectionRef = useRef(new THREE.Vector3());
-  const spawnPositionRef = useRef(new THREE.Vector3());
-  const collisionTargetRef = useRef(new THREE.Vector3());
-
+export function Projectiles({ shipRef, keys, gameData, obstaclesRef, asteroidsRef,
+  fallingHazardsRef, enemyDroidsRef, onHazardDestroyed, onObstacleDestroyed }: ProjectilesProps) {
+  const mesh = useRef<THREE.InstancedMesh>(null);
+  const pool = useMemo(() => Array.from({length: POOL_SIZE}, () => ({
+    pos: new THREE.Vector3(), previous: new THREE.Vector3(), dir: new THREE.Vector3(), life: 0,
+  })), []);
+  const transform = useMemo(() => new THREE.Object3D(), []);
+  const axis = useMemo(() => new THREE.Vector3(0,0,1), []);
+  const cooldown = useRef(0);
   useFrame((_, delta) => {
-    if (!shipRef.current || gameData.current.state !== "playing") {
+    if (!mesh.current || !shipRef.current) return;
+    if (gameData.current.state !== 'playing') {
+      if (gameData.current.state !== 'paused') mesh.current.count = 0;
       return;
     }
-
-    const d = Math.min(delta, 0.05);
-    cooldownRef.current -= d;
-
-    if (
-      (keys.current.KeyV || keys.current.Space) &&
-      cooldownRef.current <= 0 &&
-      projectiles.current.length < maxProjectiles
-    ) {
-      cooldownRef.current = 0.12;
-
-      const direction = spawnDirectionRef.current
-        .set(0, 0, -1)
-        .applyQuaternion(shipRef.current.quaternion);
-      const position = spawnPositionRef.current
-        .copy(shipRef.current.position)
-        .addScaledVector(direction, 6);
-
-      projectiles.current.push({
-        pos: position.clone(),
-        dir: direction.clone(),
-        life: 1.4,
-      });
-    }
-
-    let nextProjectileIndex = 0;
-
-    for (let projectileIndex = 0; projectileIndex < projectiles.current.length; projectileIndex += 1) {
-      const projectile = projectiles.current[projectileIndex];
-      projectile.pos.addScaledVector(projectile.dir, 320 * d);
-      projectile.life -= d;
-
-      for (const obstacle of obstaclesRef.current) {
-        if (obstacle.destroyed) {
-          continue;
-        }
-
-        const [width, height, depth] = obstacle.size;
-        const [x, y, z] = obstacle.position;
-
-        const hitObstacle =
-          Math.abs(projectile.pos.x - x) < width / 2 + 0.5 &&
-          Math.abs(projectile.pos.y - y) < height / 2 + 0.5 &&
-          Math.abs(projectile.pos.z - z) < depth / 2 + 0.5;
-
-        if (hitObstacle) {
-          obstacle.destroyed = true;
-          obstacle.destructionProgress = 0;
-          projectile.life = 0;
-          onObstacleDestroyed();
-          onHazardDestroyed();
-          break;
-        }
-      }
-
-      for (const asteroid of asteroidsRef.current) {
-        if (asteroid.destroyed) {
-          continue;
-        }
-
-        if (distanceSquaredToPosition(projectile.pos, asteroid.position) < (asteroid.scale + 0.8) ** 2) {
-          asteroid.destroyed = true;
-          asteroid.destructionProgress = 0;
-          projectile.life = 0;
-          onHazardDestroyed();
-          break;
-        }
-      }
-
-      for (const hazard of fallingHazardsRef.current) {
-        if (!hazard.active || hazard.destroyed) {
-          continue;
-        }
-
-        if (distanceSquaredToPosition(projectile.pos, hazard.position) < (hazard.scale + 0.9) ** 2) {
-          hazard.destroyed = true;
-          hazard.destructionProgress = 0;
-          projectile.life = 0;
-          onHazardDestroyed();
-          break;
-        }
-      }
-
-      for (const droid of enemyDroidsRef.current) {
-        if (droid.destroyed) {
-          continue;
-        }
-
-        if (distanceSquaredToPosition(projectile.pos, droid.position) < (droid.size * 0.85) ** 2) {
-          droid.destroyed = true;
-          droid.destructionProgress = 0;
-          projectile.life = 0;
-          onHazardDestroyed(400);
-          break;
-        }
-      }
-
-      if (projectile.life > 0) {
-        projectiles.current[nextProjectileIndex] = projectile;
-        nextProjectileIndex += 1;
+    const d = Math.min(delta, .05);
+    cooldown.current -= d;
+    if ((keys.current.KeyV || keys.current.Space || keys.current.PadFire) && cooldown.current <= 0) {
+      const shot = pool.find(p => p.life <= 0);
+      if (shot) {
+        shot.dir.set(0,0,-1).applyQuaternion(shipRef.current.quaternion);
+        shot.pos.copy(shipRef.current.position).addScaledVector(shot.dir, 6);
+        shot.life = 1.4; cooldown.current = .12;
       }
     }
-
-    projectiles.current.length = nextProjectileIndex;
-
-    meshRefs.current.forEach((mesh, index) => {
-      if (mesh && projectiles.current[index]) {
-        const projectile = projectiles.current[index];
-        mesh.position.copy(projectile.pos);
-        mesh.quaternion.setFromUnitVectors(forwardAxisRef.current, projectile.dir);
-        mesh.visible = true;
-        return;
+    let visible = 0;
+    for (const shot of pool) {
+      if (shot.life <= 0) continue;
+      shot.previous.copy(shot.pos);
+      shot.pos.addScaledVector(shot.dir, 320*d); shot.life -= d;
+      // Swept segments prevent fast shots tunneling through thin objects.
+      let hit = false;
+      for (const o of obstaclesRef.current) {
+        if (!o.destroyed && segmentHitsBox(shot.previous,shot.pos,o.position,o.size)) {
+          o.destroyed=true; o.destructionProgress=0; hit=true;
+          onObstacleDestroyed(); onHazardDestroyed(); break;
+        }
       }
-
-      if (mesh) {
-        mesh.visible = false;
+      if (!hit) for (const a of asteroidsRef.current) {
+        if (!a.destroyed && segmentHitsSphere(shot.previous,shot.pos,a.position,a.scale+.8)) {
+          a.destroyed=true; a.destructionProgress=0; hit=true; onHazardDestroyed(); break;
+        }
       }
-    });
+      if (!hit) for (const h of fallingHazardsRef.current) {
+        if (h.active && !h.destroyed && segmentHitsSphere(shot.previous,shot.pos,h.position,h.scale+.9)) {
+          h.destroyed=true; h.destructionProgress=0; hit=true; onHazardDestroyed(); break;
+        }
+      }
+      if (!hit) for (const e of enemyDroidsRef.current) {
+        if (!e.destroyed && segmentHitsSphere(shot.previous,shot.pos,e.position,e.size*.85)) {
+          e.destroyed=true; e.destructionProgress=0; hit=true; onHazardDestroyed(400); break;
+        }
+      }
+      if (hit) shot.life=0;
+      if (shot.life<=0) continue;
+      transform.position.copy(shot.pos);
+      transform.quaternion.setFromUnitVectors(axis,shot.dir);
+      transform.updateMatrix(); mesh.current.setMatrixAt(visible++,transform.matrix);
+    }
+    mesh.current.count=visible; mesh.current.instanceMatrix.needsUpdate=true;
   });
-
-  return (
-    <>
-      {Array.from({ length: maxProjectiles }).map((_, index) => (
-        <mesh
-          key={`projectile-${index}`}
-          ref={(element) => {
-            meshRefs.current[index] = element;
-          }}
-          visible={false}
-        >
-          <boxGeometry args={[0.56, 0.56, 6.4]} />
-          <meshBasicMaterial color="#050505" />
-        </mesh>
-      ))}
-    </>
-  );
+  return <instancedMesh ref={mesh} args={[undefined,undefined,POOL_SIZE]} frustumCulled={false}>
+    <boxGeometry args={[.3,.3,5]} /><meshBasicMaterial color="#b4f7ff" toneMapped={false} />
+  </instancedMesh>;
 }

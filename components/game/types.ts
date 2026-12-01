@@ -8,6 +8,8 @@ export interface GameData {
   health: number;
   shield: number;
   speed: number;
+  altitude: number;
+  controllerConnected: boolean;
   boostMeter: number;
   fuel: number;
   isBoosting: boolean;
@@ -105,6 +107,8 @@ export const initialGameData: GameData = {
   health: 100,
   shield: 100,
   speed: 0,
+  altitude: 5,
+  controllerConnected: false,
   boostMeter: 100,
   fuel: 100,
   isBoosting: false,

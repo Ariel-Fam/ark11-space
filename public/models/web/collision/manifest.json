@@ -1,0 +1,94 @@
+[
+  {
+    "name": "computePod",
+    "sourceBytes": 44430756,
+    "bytes": 476732,
+    "sourceTriangles": 1081586,
+    "triangles": 5984
+  },
+  {
+    "name": "insustrialCrate",
+    "sourceBytes": 105930876,
+    "bytes": 1844308,
+    "sourceTriangles": 3057426,
+    "triangles": 29881
+  },
+  {
+    "name": "rocket",
+    "sourceBytes": 17165632,
+    "bytes": 425356,
+    "sourceTriangles": 238147,
+    "triangles": 5995
+  },
+  {
+    "name": "rover",
+    "sourceBytes": 73990732,
+    "bytes": 1712608,
+    "sourceTriangles": 2036816,
+    "triangles": 28734
+  },
+  {
+    "name": "shipBasin",
+    "sourceBytes": 65496116,
+    "bytes": 1042244,
+    "sourceTriangles": 1747271,
+    "triangles": 15571
+  },
+  {
+    "name": "shipBasin2",
+    "sourceBytes": 26650292,
+    "bytes": 442876,
+    "sourceTriangles": 481842,
+    "triangles": 5997
+  },
+  {
+    "name": "helipad",
+    "sourceBytes": 42378488,
+    "bytes": 789228,
+    "sourceTriangles": 987212,
+    "triangles": 12093
+  },
+  {
+    "name": "hqBase",
+    "sourceBytes": 50110080,
+    "bytes": 622748,
+    "sourceTriangles": 1289370,
+    "triangles": 9141
+  },
+  {
+    "name": "hqBase2",
+    "sourceBytes": 47594940,
+    "bytes": 879460,
+    "sourceTriangles": 1159270,
+    "triangles": 14028
+  },
+  {
+    "name": "astronautGroup",
+    "sourceBytes": 34418184,
+    "bytes": 481848,
+    "sourceTriangles": 804122,
+    "triangles": 8994
+  },
+  {
+    "name": "roverStan",
+    "sourceBytes": 81045816,
+    "bytes": 609348,
+    "sourceTriangles": 2293222,
+    "triangles": 8522
+  },
+  {
+    "name": "ufo",
+    "sourceBytes": 61407088,
+    "bytes": 631936,
+    "sourceTriangles": 1642458,
+    "triangles": 9136
+  },
+  {
+    "name": "rocketStall",
+    "sourceBytes": 308813820,
+    "bytes": 1167268,
+    "sourceTriangles": 7651122,
+    "triangles": 12865,
+    "rebuiltSurface": true
+  }
+]

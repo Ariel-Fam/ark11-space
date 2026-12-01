@@ -102,7 +102,7 @@ export function MenuScreen({
                   PICKUPS
                 </div>
                 <p className="font-sans text-white/80" style={{ fontSize: "13px", lineHeight: 1.55 }}>
-                  Orange refuels fuel, green gives your boost meter a quick top-up, and amethyst grants a 30 second invulnerability shield.
+                  Cyan fuel cells with orange couplings restore fuel, green gives your boost meter a quick top-up, and amethyst grants a 30 second invulnerability shield.
                 </p>
               </div>
               <div className="rounded-3xl border border-white/15 bg-white/10 p-4 backdrop-blur-md">
@@ -122,6 +122,7 @@ export function MenuScreen({
                 <div className="font-sans space-y-2 text-white/76" style={{ fontSize: "13px", lineHeight: 1.55 }}>
                   <p>W / Up thrusts, S / Down brakes, and A / D or Left / Right turns the ship.</p>
                   <p>Q rolls left, E rolls right, while R / F climbs or drops between elevation lanes.</p>
+                  <p>Controller: left stick moves, right stick aims. X rises, Circle descends, R2 fires, L2 boosts. Options starts, pauses, or resumes.</p>
                   <p>Press B while moving forward to engage boost, and let the meter recharge automatically when it is not in use.</p>
                 </div>
               </div>
@@ -134,7 +135,7 @@ export function MenuScreen({
                   <p>Droids are positioned in staggered rows ahead of you across the corridor and altitude lanes, so threat direction changes as you climb or descend.</p>
                   <p>Patrol types include stationary sentries, vertical movers, and side-to-side sweepers that can drag their firing line across your route.</p>
                   <p>Blue shield absorbs 4 droid laser hits, then the green health bar can take 3 more before SHOT BY DROID triggers.</p>
-                  <p>Orange pickups restore fuel, green pickups top up boost, and purple amethyst grants a 30 second shield timer.</p>
+                  <p>Fuel cells restore fuel, green pickups top up boost, and purple amethyst grants a 30 second shield timer.</p>
                   <p>Use intact obstacles as cover because droid laser fire now gets blocked by solid terrain.</p>
                   <p>Collisions still destroy the ship instantly, so the health system only applies to droid laser shots.</p>
                   <p>Reach checkpoints for score, survive droid ambushes, and use ESC to pause or resume the run.</p>
