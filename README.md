@@ -36,6 +36,11 @@
 
 ### Validation
 
+Browser-ready GLBs in `public/models/web/` and `public/models/space-kit.glb`
+are stored directly in Git so deployments do not depend on Git LFS downloads.
+Large source models remain in LFS. `npm run build` validates runtime GLB headers
+and sizes before compiling, and fails if an LFS pointer is present.
+
 `npm test` checks analog deadzones, controller mappings/disconnection, and swept
 projectile collisions. `npm run build` checks TypeScript and the production build.
 For hardware testing: launch with Options, test both sticks and X/Circle, fire with
